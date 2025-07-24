@@ -1,6 +1,6 @@
 import torch
 import torch.nn as nn
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, Dataset
 from torch.optim import Adam
 from torch.utils.tensorboard import SummaryWriter
 import os
@@ -9,6 +9,9 @@ from models.ddpm import ConditionalDDPM
 
 
 # *** pending ***
+
+
+
 
 class DDPMTrainer:
     def __init__(
@@ -28,7 +31,13 @@ class DDPMTrainer:
         self.num_epochs = num_epochs
         self.batch_size = batch_size
 
-        # 数据加载
+        # Dataloader
+
+
+
+
+
+
         self.train_loader = DataLoader(dataset, batch_size=batch_size, shuffle=True)
         self.val_loader = DataLoader(val_dataset, batch_size=batch_size) if val_dataset else None
 
