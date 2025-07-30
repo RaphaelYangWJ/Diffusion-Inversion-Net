@@ -7,7 +7,8 @@ class ConditionalDDPM(nn.Module):
 
     def __init__(
             self,
-            unet: UNet,
+            con_unet: None,
+            uncon_unet: None,
             timesteps: int = 1000,  # diffusion steps
             beta_start: float = 0.0001, # initial value for noise
             beta_end: float = 0.02, # end value for noise
@@ -15,7 +16,8 @@ class ConditionalDDPM(nn.Module):
             device: str = "cuda" if torch.cuda.is_available() else "cpu"
     ):
         super().__init__()
-        self.unet = unet
+        self.con_unet = con_unet
+        self.uncon_unet = uncon_unet
         self.timesteps = timesteps
 
         # Noise
@@ -75,18 +77,18 @@ class ConditionalDDPM(nn.Module):
         posterior_variance = self.posterior_variance[t].reshape(-1, 1, 1, 1)
         return posterior_mean, posterior_variance
 
-    def p_mean_variance(self, x, t, class_labels=None, guidance_scale=1.0):
+    def p_mean_variance(self, x, t, class_labels=None, cond_dx=None, img_cond=None, guidance_scale=1.0):
         """Predict mean and variance with classifier-free guidance after denoising"""
         if guidance_scale != 1.0 and class_labels is not None:
             # Classifier-free: predict condition and uncon noise
             # U-Net: predict the noises here *** key ***
-            cond_noise = self.unet(x, t, class_labels)  # conditional predict
-            uncond_noise = self.unet(x, t, None)  # Uncon predict
+            cond_noise = self.con_unet(x, t, class_labels, cond_dx, img_cond)  # conditional predict
+            uncond_noise = self.uncon_unet(x, t, None, None, None)  # Uncon predict
             # Guide
             noise_pred = uncond_noise + guidance_scale * (cond_noise - uncond_noise) # get the overall noise after guide
         else:
             # normally predict
-            noise_pred = self.unet(x, t, class_labels)
+            noise_pred = self.con_unet(x, t, class_labels, cond_dx, img_cond)
 
         # get x_0 based on x_t and noise predicted by U-Net
         x_start = self.predict_start_from_noise(x, t, noise_pred)
@@ -116,7 +118,7 @@ class ConditionalDDPM(nn.Module):
 
         return img  # generate image
 
-    def training_loss(self, x_start, class_labels=None, noise=None):
+    def training_loss(self, x_start, class_labels=None, cond_dx=None, img_cond=None, noise=None):
         """training loss"""
         if noise is None:
             noise = torch.randn_like(x_start)
@@ -124,12 +126,23 @@ class ConditionalDDPM(nn.Module):
         t = torch.randint(0, self.timesteps, (x_start.shape[0],), device=x_start.device).long()
         x_noisy = self.q_sample(x_start, t, noise)
 
-        # Random occlusion conditions are used for classifier-free guided training
-        if class_labels is not None and self.training:
-            # 10% chance of using unconditional generation
-            mask = torch.rand(x_start.shape[0], device=x_start.device) > 0.1
-            class_labels = torch.where(mask, class_labels,
-                                       torch.full_like(class_labels, self.unet.num_classes))
+        if (class_labels is None) and (cond_dx is None) and (img_cond is None):
+            # Random occlusion conditions are used for classifier-free guided training
+            if class_labels is not None and self.training:
+                # 10% chance of using unconditional generation
+                mask = torch.rand(x_start.shape[0], device=x_start.device) > 0.1
+                class_labels = torch.where(mask, class_labels,
+                                           torch.full_like(class_labels, self.uncon_unet.num_classes))
+            noise_pred = self.uncon_unet(x_noisy, t, class_labels, cond_dx, img_cond)
+            return F.mse_loss(noise_pred, noise)
+        else:
+            # Random occlusion conditions are used for classifier-free guided training
+            if class_labels is not None and self.training:
+                # 10% chance of using unconditional generation
+                mask = torch.rand(x_start.shape[0], device=x_start.device) > 0.1
+                class_labels = torch.where(mask, class_labels,
+                                           torch.full_like(class_labels, self.con_unet.num_classes))
+            noise_pred = self.con_unet(x_noisy, t, class_labels, cond_dx, img_cond)
+            return F.mse_loss(noise_pred, noise)
 
-        noise_pred = self.unet(x_noisy, t, class_labels)
-        return F.mse_loss(noise_pred, noise)
+

@@ -5,6 +5,7 @@ import math
 from typing import Optional, Tuple
 
 
+
 class SinusoidalPositionEmbedding(nn.Module):
     """
     Convert discrete timestamps to sinusoidal position embedding;
@@ -43,6 +44,9 @@ class AttentionBlock(nn.Module):
         self.channels = channels # channels volumes
         self.num_heads = num_heads # head numbers
         self.head_dim = channels // num_heads # each head's dim
+
+
+
 
         self.norm = nn.GroupNorm(32, channels) # normalization
         self.to_qkv = nn.Conv2d(channels, channels * 3, 1) # generate Q, K, V by convolution
@@ -91,20 +95,16 @@ class ResBlock(nn.Module):
         self.norm1 = nn.GroupNorm(32, in_channels) # normalization
         self.conv1 = nn.Conv2d(in_channels, out_channels, 3, padding=1)
 
+
+        # Condition inject
+        self.cond_linear = nn.Linear(cond_emb_dim, out_channels*2)
+
         # Time
         self.time_mlp = nn.Sequential(
             nn.SiLU(),
             nn.Linear(time_emb_dim, out_channels)
         ) # pass through MLP for time embeddings
 
-        # Condition - ***change point***
-        if cond_emb_dim is not None:
-            self.cond_mlp = nn.Sequential(
-                nn.SiLU(),
-                nn.Linear(cond_emb_dim, out_channels)
-            ) # pass through MLP for condition embedding
-        else:
-            self.cond_mlp = None
 
         self.norm2 = nn.GroupNorm(32, out_channels)
         self.dropout = nn.Dropout(dropout)
@@ -124,8 +124,11 @@ class ResBlock(nn.Module):
         h += self.time_mlp(time_emb)[:, :, None, None]
 
         # 条件嵌入
-        if self.cond_mlp is not None and cond_emb is not None:
-            h += self.cond_mlp(cond_emb)[:, :, None, None]
+        if cond_emb is not None:
+            cond = cond_emb.squeeze(1)
+            cond = self.cond_linear(cond)
+            scale, shift = cond.chunk(2,dim=1)
+            h = h * scale[:,:,None,None]+shift[:, :, None, None]
 
         h = self.norm2(h)
         h = F.silu(h)
@@ -142,18 +145,21 @@ class UNet(nn.Module):
 
     def __init__(
             self,
-            in_channels: int = 3, # image channels
+            in_channels: int = 1, # image channels
             model_channels: int = 128, # channel num
             out_channels: int = 3, # output channels (should equal to in_channels)
             num_res_blocks: int = 2, # resnet block volumes for each resolution
             attention_resolutions: Tuple[int, ...] = (16, 8), # attention when resolution at XX
             dropout: float = 0.1, # dropout rate
             channel_mult: Tuple[int, ...] = (1, 2, 4, 8), # channels multipliers for each resolution
-            num_classes: int = None, # classifier
-            num_heads: int = 8 # num of heads
+            num_classes: int = None, # condition use for classes generations
+            num_heads: int = 8, # num of heads
+            res_cond_embed: int = 150, # res embed channels
+            img_cond_embed: int = 6, # img concat embed dim
+            img_cond_conv_dim_req: int = 1 # required conv output dim for cond img
     ):
         super().__init__()
-        self.in_channels = in_channels
+        self.in_channels = in_channels + img_cond_conv_dim_req
         self.model_channels = model_channels
         self.out_channels = out_channels
         self.num_res_blocks = num_res_blocks
@@ -162,6 +168,12 @@ class UNet(nn.Module):
         self.channel_mult = channel_mult
         self.num_classes = num_classes
         self.num_heads = num_heads
+        self.res_cond_embed = res_cond_embed # 残差注入
+        self.img_cond_embed = img_cond_embed # 条件直接拼接图像
+
+
+        # Image Condition Embeddings
+        self.img_cond_conv = nn.Conv2d(self.img_cond_embed, img_cond_conv_dim_req, kernel_size=1)
 
         # Time Embeddings
         time_embed_dim = model_channels * 4
@@ -172,13 +184,13 @@ class UNet(nn.Module):
             nn.Linear(time_embed_dim, time_embed_dim),
         )
 
-        # # Class Embeddings - Classifier-free guide
+        # # Class (Condition) Embeddings - Classifier-free guide
         if num_classes is not None:
-            self.class_embed = nn.Embedding(num_classes + 1, time_embed_dim)  # +1 for classifier-free
+            self.class_embed = nn.Embedding(num_classes + 1, time_embed_dim)  # +1 for unconditional class
 
         # Projection (in_channels -> model channels)
         self.input_blocks = nn.ModuleList([
-            nn.Conv2d(in_channels, model_channels, 3, padding=1)
+            nn.Conv2d(self.in_channels, model_channels, 3, padding=1)
         ])
 
         # Downsamples
@@ -189,7 +201,7 @@ class UNet(nn.Module):
             for _ in range(num_res_blocks): # res block connections ***change point***
                 layers = [ResBlock(
                     ch, mult * model_channels, time_embed_dim,
-                    time_embed_dim if num_classes else None, dropout
+                    self.res_cond_embed, dropout
                 )]
                 ch = mult * model_channels
                 if ds in attention_resolutions:
@@ -204,10 +216,10 @@ class UNet(nn.Module):
         # Middle Blocks (Residual + Attention + Residual)
         self.middle_block = nn.Sequential(
             ResBlock(ch, ch, time_embed_dim,
-                     time_embed_dim if num_classes else None, dropout),
+                     self.res_cond_embed, dropout),
             AttentionBlock(ch, num_heads),
             ResBlock(ch, ch, time_embed_dim,
-                     time_embed_dim if num_classes else None, dropout),
+                     self.res_cond_embed, dropout),
         )
 
         # Upsamples
@@ -218,7 +230,7 @@ class UNet(nn.Module):
                     ch + input_block_chans.pop(), # skip connection
                     mult * model_channels,
                     time_embed_dim,
-                    time_embed_dim if num_classes else None,
+                    self.res_cond_embed,
                     dropout
                 )]
                 ch = mult * model_channels
@@ -236,7 +248,7 @@ class UNet(nn.Module):
             nn.Conv2d(ch, out_channels, 3, padding=1),
         )
 
-    def forward(self, x, timesteps, class_labels=None):
+    def forward(self, x, timesteps, class_labels=None, cond_dx=None, img_cond=None):
         """
         Forward
         - Inpout: Image [B, C, H, W]
@@ -246,15 +258,19 @@ class UNet(nn.Module):
         # Time Embeddings
         t_emb = self.time_embed(timesteps)
 
-        # Classifier Embedding (Class)
-        if self.num_classes is not None:
-            if class_labels is None:
-                # No class
-                class_labels = torch.full((x.shape[0],), self.num_classes,
-                                          device=x.device, dtype=torch.long)
-            c_emb = self.class_embed(class_labels)
-        else:
-            c_emb = None
+        # Condition Embedding (num_class)
+        # if self.num_classes is not None:
+        #     if class_labels is None:
+        #         # No condition
+        #         class_labels = torch.full((x.shape[0],), self.num_classes,
+        #                                   device=x.device, dtype=torch.long)
+        #     c_emb = self.class_embed(class_labels)
+        # else:
+        #     c_emb = None
+
+        if img_cond is not None:
+            img_cond = self.img_cond_conv(img_cond)
+            x = torch.concat([x,img_cond], dim=1)
 
         # Downsample
         hs = []
@@ -263,7 +279,7 @@ class UNet(nn.Module):
             if isinstance(module, nn.Sequential):
                 for layer in module:
                     if isinstance(layer, ResBlock):
-                        h = layer(h, t_emb, c_emb)
+                        h = layer(h, t_emb, cond_dx)
                     else:
                         h = layer(h)
             else:
@@ -273,7 +289,7 @@ class UNet(nn.Module):
         # Middle Block
         for layer in self.middle_block:
             if isinstance(layer, ResBlock):
-                h = layer(h, t_emb, c_emb)
+                h = layer(h, t_emb, cond_dx)
             else:
                 h = layer(h)
 
@@ -282,7 +298,7 @@ class UNet(nn.Module):
             h = torch.cat([h, hs.pop()], dim=1)
             for layer in module:
                 if isinstance(layer, ResBlock):
-                    h = layer(h, t_emb, c_emb)
+                    h = layer(h, t_emb, cond_dx)
                 else:
                     h = layer(h)
 

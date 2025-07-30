@@ -6,48 +6,106 @@ from torch.utils.tensorboard import SummaryWriter
 import os
 from tqdm import tqdm
 from models.ddpm import ConditionalDDPM
-
-
-# *** pending ***
+from models.model import UNet
+from functions.data import dataloader_create
+from datetime import datetime
 
 
 
 
 class DDPMTrainer:
-    def __init__(
-            self,
-            model: ConditionalDDPM,
-            dataset: torch.utils.data.Dataset,
-            val_dataset: torch.utils.data.Dataset = None,
-            batch_size: int = 32,
-            lr: float = 1e-4,
-            num_epochs: int = 100,
-            device: str = "cuda",
-            log_dir: str = "logs",
-            checkpoint_dir: str = "checkpoints",
-    ):
-        self.model = model.to(device)
-        self.device = device
-        self.num_epochs = num_epochs
-        self.batch_size = batch_size
+    def __init__(self,args):
+
+        # training params
+        self.device = args.device
+        self.batch_size = args.batch_size
+        self.lr = args.lr
+        self.num_epochs = args.num_epochs
+
+        # unet params
+        self.in_channels = args.in_channels
+        self.model_channels = args.model_channels
+        self.out_channels = args.out_channels
+        self.num_res_blocks = args.num_res_blocks
+        self.num_classes = args.num_classes
+        self.num_heads = args.num_heads
+        self.res_cond_embed = args.res_cond_embed
+        self.img_cond_embed = args.img_cond_embed
+        self.img_cond_conv_dim_req = args.img_cond_conv_dim_req
+        self.time_stamps = args.time_stamps
+
+        # dataset_path
+        self.train_set_dir = args.train_set_dir
+        self.val_set_dir = args.val_set_dir
+
+
+        # prepare output folder
+        running_time = datetime.now().strftime("%Y-%m-%d-%H-%M-%S")
+        self.log_dir = f"output/{running_time}/logs"
+        self.checkpoint_dir = f"output/{running_time}/checkpoints"
+
+
+        # Base Model: U-Net
+        self.con_unet = UNet(
+            in_channels = self.in_channels,  # pic channels
+            model_channels = self.model_channels,  # basic channels
+            out_channels = self.out_channels,  # output channels
+            num_res_blocks = self.num_res_blocks,  # num of res block for each step
+            attention_resolutions = (32, 16, 8),  # Attn insertion at: 32x32, 16x16, 8x8
+            channel_mult = (1, 2, 4, 8),  # channel multipliers
+            num_classes = self.num_classes,  # Classifier
+            num_heads = self.num_heads,  # num of heads
+            res_cond_embed = self.res_cond_embed,
+            img_cond_embed = self.img_cond_embed,
+            img_cond_conv_dim_req = self.img_cond_conv_dim_req,
+        ).to(self.device)
+
+        # Base Model: U-Net
+        self.uncon_unet = UNet(
+            in_channels = self.in_channels,  # pic channels
+            model_channels = self.model_channels,  # basic channels
+            out_channels = self.out_channels,  # output channels
+            num_res_blocks = self.num_res_blocks,  # num of res block for each step
+            attention_resolutions = (32, 16, 8),  # Attn insertion at: 32x32, 16x16, 8x8
+            channel_mult = (1, 2, 4, 8),  # channel multipliers
+            num_classes = self.num_classes,  # Classifier
+            num_heads = self.num_heads,  # num of heads
+            res_cond_embed = self.res_cond_embed,
+            img_cond_embed = self.img_cond_embed,
+            img_cond_conv_dim_req = 0,
+        ).to(self.device)
+
+        # Conditional DDPM
+        self.model = ConditionalDDPM(
+            con_unet=self.con_unet,
+            uncon_unet=self.uncon_unet,
+            timesteps=100,
+            beta_schedule="cosine",
+            device=self.device,
+        ).to(self.device)
+
+
 
         # Dataloader
+        self.train_loader = dataloader_create(
+                            x_path = f"{self.train_set_dir}/input_x.npy",
+                            y_path = f"{self.train_set_dir}/y1.mat",
+                            y_coordinates = f"{self.train_set_dir}/observation_coordinates.txt",
+                            batch_size = self.batch_size,)
 
-
-
-
-
-
-        self.train_loader = DataLoader(dataset, batch_size=batch_size, shuffle=True)
-        self.val_loader = DataLoader(val_dataset, batch_size=batch_size) if val_dataset else None
+        if self.val_set_dir is not None:
+            self.val_loader = dataloader_create(
+                                x_path = f"{self.val_set_dir}/input_x.npy",
+                                y_path = f"{self.val_set_dir}/y1.mat",
+                                y_coordinates = f"{self.val_set_dir}/observation_coordinates.txt",
+                                batch_size = self.batch_size,)
 
         # 优化器
-        self.optimizer = Adam(self.model.parameters(), lr=lr)
+        self.optimizer = Adam(self.model.parameters(), lr=self.lr)
 
         # 日志和保存
-        self.writer = SummaryWriter(log_dir)
-        self.checkpoint_dir = checkpoint_dir
-        os.makedirs(checkpoint_dir, exist_ok=True)
+        self.writer = SummaryWriter(self.log_dir)
+        os.makedirs(self.checkpoint_dir, exist_ok=True)
 
         # 训练状态
         self.current_epoch = 0
@@ -58,18 +116,17 @@ class DDPMTrainer:
         total_loss = 0.0
 
         progress_bar = tqdm(self.train_loader, desc=f"Epoch {self.current_epoch + 1}")
-        for batch in progress_bar:
-            # 假设 batch 是字典，包含 'data' 和可选的 'labels'（流体观测值）
-            x = batch['data'].to(self.device)  # 输入数据 [B, C, H, W]
-            labels = batch.get('labels', None)  # 条件（如压力值）[B, ...]
-            if labels is not None:
-                labels = labels.to(self.device)
+        for input_x, cond, raw in progress_bar:
+
+            x = input_x.to(self.device)
+            img_cond = torch.cat([cond[0], cond[1]], dim=1).to(self.device)
+            res_cond = cond[2].to(self.device)
 
             # 清零梯度
             self.optimizer.zero_grad()
 
             # 计算损失（ConditionalDDPM.training_loss 已处理随机条件遮蔽）
-            loss = self.model.training_loss(x, class_labels=labels)
+            loss = self.model.training_loss(x, None, res_cond, img_cond)
 
             # 反向传播
             loss.backward()
@@ -91,13 +148,13 @@ class DDPMTrainer:
         total_loss = 0.0
 
         with torch.no_grad():
-            for batch in tqdm(self.val_loader, desc="Validating"):
-                x = batch['data'].to(self.device)
-                labels = batch.get('labels', None)
-                if labels is not None:
-                    labels = labels.to(self.device)
+            for input_x, cond, raw in tqdm(self.val_loader, desc="Validating"):
 
-                loss = self.model.training_loss(x, class_labels=labels)
+                x = input_x.to(self.device)
+                img_cond = torch.cat([cond[0], cond[1]], dim=1).to(self.device)
+                res_cond = cond[2].to(self.device)
+
+                loss = self.model.training_loss(x, None, res_cond, img_cond)
                 total_loss += loss.item()
 
         avg_loss = total_loss / len(self.val_loader)
