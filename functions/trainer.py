@@ -79,7 +79,7 @@ class DDPMTrainer:
         self.model = ConditionalDDPM(
             con_unet=self.con_unet,
             uncon_unet=self.uncon_unet,
-            timesteps=100,
+            timesteps=self.time_stamps,
             beta_schedule="cosine",
             device=self.device,
         ).to(self.device)
