@@ -1,10 +1,10 @@
-# Diffusion-Inversion-Net (DIN)
-
-**An End-to-End Direct Probabilistic Framework for Characterizing Hydraulic Conductivities and Quantifying Uncertainty**
+# Diffusion-Inversion-Net (DIN): An End-to-End Direct Probabilistic Framework for Characterizing Hydraulic Conductivities and Quantifying Uncertainty
 
 ## 📖 Introduction
 
 Diffusion-Inversion-Net (DIN) is a deep learning framework for probabilistic inversion of groundwater flow and solute transport processes. It utilizes diffusion models as geological priors and directly generates posterior parameter ensembles without iterative forward simulations.
+
+![DIN Framework](assets/din_framework.png)
 
 ## ✨ Key Highlights
 
@@ -70,6 +70,7 @@ DIN integrates **diffusion models** and **physical constraints** in a unified in
   title={Diffusion-Inversion-Net (DIN): An End-to-End Direct Probabilistic Framework for Characterizing Hydraulic Conductivities and Quantifying Uncertainty},
   author={Zhang, Xun and Yang, Weijie and Jiang, Simin},
   year={2024}
-}```
+}
+```
 
 ## 📮 Contact
