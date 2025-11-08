@@ -1,4 +1,4 @@
-# Diffusion-Inversion-Net (DIN): An End-to-End Direct Probabilistic Framework for Characterizing Hydraulic Conductivities and Quantifying Uncertainty
+# 🌀 Diffusion-Inversion-Net (DIN): An End-to-End Direct Probabilistic Framework for Characterizing Hydraulic Conductivities and Quantifying Uncertainty
 
 ## 📖 Introduction
 
@@ -76,3 +76,6 @@ DIN integrates **diffusion models** and **physical constraints** in a unified in
 ```
 
 ## 📮 Contact
+- Xun Zhang, College of Civil Engineering, Tongji University, Shanghai, China.
+- Weijie Yang, School of Information, University of California, Berkeley, United States.
+- Corresponding author: Simin Jiang (jiangsimin@tongji.edu.cn) 
