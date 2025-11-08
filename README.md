@@ -6,6 +6,8 @@ Diffusion-Inversion-Net (DIN) is a deep learning framework for probabilistic inv
 
 ![DIN Framework](assets/din_framework.png)
 
+| ![DIN: Groundwater Permeability Gaussian Field Diffusion](assets/Gaussian_Inversion.gif) | ![DIN: Groundwater Permeability TI Field Diffusion](assets/TI_Inversion.gif) |
+
 ## ✨ Key Highlights
 
 - **🔄 Direct Probabilistic Inversion**: End-to-end framework for hydraulic conductivity field characterization
