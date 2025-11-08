@@ -42,6 +42,8 @@ Diffusion-Inversion-Net/
 
 DIN integrates **diffusion models** and **physical constraints** in a unified inversion framework:
 
+![DIN Framework](assets/model_arg.png)
+
 ### 🎯 Core Framework
 - **Dual Components**: Geological prior (DDPM) + Data-consistency mechanism
 - **Conditional Guidance**: Classifier-free guidance (CFG) with guidance scale λ balances geological realism and observation fidelity
