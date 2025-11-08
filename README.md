@@ -42,7 +42,7 @@ Diffusion-Inversion-Net/
 
 DIN integrates **diffusion models** and **physical constraints** in a unified inversion framework:
 
-![DIN Framework](assets/model_arg.png)
+![DIN Framework](assets/model_arc.png)
 
 ### 🎯 Core Framework
 - **Dual Components**: Geological prior (DDPM) + Data-consistency mechanism
