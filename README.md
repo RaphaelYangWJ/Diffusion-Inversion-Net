@@ -4,7 +4,21 @@
 
 Diffusion-Inversion-Net (DIN) is a deep learning framework for probabilistic inversion of groundwater flow and solute transport processes. It utilizes diffusion models as geological priors and directly generates posterior parameter ensembles without iterative forward simulations.
 
-![DIN Framework](assets/din_framework.png)
+<table>
+  <tr>
+    <td align="center">
+      <img src="assets/Gaussian_Inversion.gif" alt="DIN: Groundwater Permeability Gaussian Field Diffusion" width="380">
+      <br>
+      <em>DIN: Groundwater Permeability Gaussian Field Diffusion</em>
+    </td>
+    <td align="center">
+      <img src="assets/TI_Inversion.gif" alt="DIN: Groundwater Permeability TI Field Diffusion" width="380">
+      <br>
+      <em>DIN: Groundwater Permeability TI Field Diffusion</em>
+    </td>
+  </tr>
+</table>
+
 
 ## ✨ Key Highlights
 
